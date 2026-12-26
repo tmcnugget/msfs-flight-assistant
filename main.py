@@ -551,6 +551,18 @@ class App:
         self.fuel_ready = False
         self._last_fuel_args = None
 
+        chosen = os.path.join(os.path.dirname(self.settings_path), "setup.json")
+        if os.path.isfile(chosen):
+            try:
+                with open(chosen, encoding="utf-8-sig") as h:
+                    self.settings.update(json.load(h))
+                with open(self.settings_path, "w", encoding="utf-8") as h:
+                    json.dump(self.settings, h)
+                os.remove(chosen)
+            except (OSError, ValueError):
+                pass
+        if not self.settings.get("tutorial_done"):
+            root.after(1500, self.run_tutorial)
         self.theme = self.settings.get("theme") if self.settings.get("theme") in THEMES else "Retro"
         globals().update(THEMES[self.theme])
         self.line_keys, self.record_target, self.route_via = list(ESC), "custom", {}
@@ -716,6 +728,7 @@ class App:
 
         settings = tk.Menu(bar, tearoff=False)
         settings.add_command(label="Application settings...", command=self.open_settings)
+        settings.add_command(label="Replay tutorial", command=self.run_tutorial)
         settings.add_separator()
         settings.add_command(label="About / data sources", command=self.about)
         settings.add_command(label="Re-centre map", command=self.centre)
@@ -1213,6 +1226,70 @@ class App:
     # -------------------------------------------------------------------------
     # Settings, SimConnect, and Ultra-Retro Tacky Button Engine
     # -------------------------------------------------------------------------
+    def run_tutorial(self):
+        """Step-by-step tour: press the framed button, or Next."""
+        steps = [(None, "Welcome aboard. This short tour shows the main controls."),
+                 ("Clear trail", "Press Clear trail to wipe the old track and start a new flight."),
+                 ("Checklists", "Press Checklists to see normal and emergency PDFs."),
+                 ("Line Guard", "Line Guard draws a line that presses Escape when you cross it."),
+                 ("Fuel Assistant", "Fuel Assistant presses a key when fuel runs low."),
+                 ("Settings", "Change theme or replay this tour from Settings. Happy flying!")]
+        win = tk.Toplevel(self.root, bg=CARD, bd=5, relief="raised")
+        win.title("Tutorial")
+        win.transient(self.root)
+        win.attributes("-topmost", True)
+        text = tk.Label(win, bg=CARD, fg=TEXT, font=("Courier New", 11, "bold"), wraplength=330, width=36, height=4)
+        text.pack(padx=14, pady=10)
+        marks = [tk.Frame(self.root, bg="#ff0000") for _ in range(4)]
+        state = {"i": 0, "target": None}
+
+        def find(widget, label):
+            if isinstance(widget, tk.Button) and widget.cget("text") == label:
+                return widget
+            return next((f for c in widget.winfo_children() if (f := find(c, label))), None)
+
+        def finish():
+            for m in marks:
+                m.destroy()
+            state["target"] = None
+            win.destroy()
+            self.settings["tutorial_done"] = True
+            self._save_settings()
+
+        def show():
+            label, message = steps[state["i"]]
+            text.config(text=f"{state['i'] + 1}/{len(steps)}\n{message}")
+            state["target"] = b = find(self.root, label) if label else None
+            for m in marks:
+                m.place_forget()
+            if b:
+                self.root.update_idletasks()
+                x, y = b.winfo_rootx() - self.root.winfo_rootx(), b.winfo_rooty() - self.root.winfo_rooty()
+                w, h = b.winfo_width(), b.winfo_height()
+                for m, (px, py, pw, ph) in zip(marks, ((x-4, y-4, w+8, 4), (x-4, y+h, w+8, 4),
+                                                       (x-4, y, 4, h), (x+w, y, 4, h))):
+                    m.place(x=px, y=py, width=pw, height=ph)
+                    m.lift()
+
+        def advance():
+            if state["i"] == len(steps) - 1:
+                return finish()
+            state["i"] += 1
+            show()
+
+        def clicked(event):
+            if win.winfo_exists() and event.widget is state["target"]:
+                self.root.after(250, advance)
+
+        row = tk.Frame(win, bg=CARD)
+        row.pack(pady=(0, 10))
+        for label, cmd in (("Next", advance), ("Skip", finish)):
+            tk.Button(row, text=label, command=cmd, width=8, bd=4).pack(side="left", padx=6)
+        win.protocol("WM_DELETE_WINDOW", finish)
+        self.root.bind_all("<ButtonRelease-1>", clicked, add="+")
+        win.geometry(f"+{self.root.winfo_rootx() + 60}+{self.root.winfo_rooty() + 170}")
+        show()
+
     def _settings_path(self):
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
         folder = os.path.join(base, "MSFS2024FlightAssistant")
